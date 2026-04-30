@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from app import job_store
+from app.logger import logger
 from app.models import JobError, JobStatus
 from app.pipeline.content_fetcher import fetch_and_clean
 from app.pipeline.field_extractor import normalize_item
@@ -31,6 +32,13 @@ def _update_job(
     if artifact_updates:
         job.artifact_paths.update(artifact_updates)
     _save_job(job)
+    logger.info(
+        "job=%s stage=%s progress=%s message=%s",
+        job_id,
+        status.value,
+        progress,
+        message,
+    )
 
 
 def _tracked_artifacts(job_id: str, stage: str, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -79,12 +87,19 @@ def _mark_partial_export_failure(
     job.error = JobError(code="EXPORT_FAILED", message=message)
     job.artifact_paths.update(artifact_updates)
     _save_job(job)
+    logger.warning(
+        "job=%s stage=partial_done error_code=EXPORT_FAILED message=%s",
+        job_id,
+        message,
+    )
 
 
 def run_pipeline(job_id: str) -> None:
+    logger.info("job=%s stage=pipeline_start", job_id)
     try:
         job = job_store.get_job(job_id)
         queries = rewrite_queries(job.task)
+        logger.info("job=%s stage=query_rewrite query_count=%s", job_id, len(queries))
         _update_job(
             job_id,
             status=JobStatus.SEARCHING,
@@ -102,6 +117,11 @@ def run_pipeline(job_id: str) -> None:
         search_results = []
         for query in queries:
             search_results.extend(search_web(query))
+        logger.info(
+            "job=%s stage=web_search result_count=%s",
+            job_id,
+            len(search_results),
+        )
 
         _update_job(
             job_id,
@@ -121,6 +141,11 @@ def run_pipeline(job_id: str) -> None:
         fetched_contents = []
         for result in search_results[:3]:
             fetched_contents.append(fetch_and_clean(result.url))
+        logger.info(
+            "job=%s stage=content_fetch fetched_count=%s",
+            job_id,
+            len(fetched_contents),
+        )
 
         _update_job(
             job_id,
@@ -138,6 +163,11 @@ def run_pipeline(job_id: str) -> None:
 
         valid_input_texts = [content.text for content in fetched_contents if content.text.strip()]
         summary = summarize_texts(valid_input_texts)
+        logger.info(
+            "job=%s stage=summarize valid_input_count=%s",
+            job_id,
+            len(valid_input_texts),
+        )
 
         _update_job(
             job_id,
@@ -169,6 +199,11 @@ def run_pipeline(job_id: str) -> None:
                     }
                 )
             )
+        logger.info(
+            "job=%s stage=extract extracted_item_count=%s",
+            job_id,
+            len(extracted_items),
+        )
 
         persisted_artifacts = _persist_pipeline_artifacts(job_id, summary, extracted_items)
         _update_job(
@@ -209,6 +244,7 @@ def run_pipeline(job_id: str) -> None:
                 artifact_updates=partial_artifacts,
             )
             return
+        logger.info("job=%s stage=export report_formats=md,pdf", job_id)
 
         _update_job(
             job_id,
@@ -227,6 +263,7 @@ def run_pipeline(job_id: str) -> None:
             ),
         )
     except (job_store.JobNotFoundError, job_store.JobStoreError):
+        logger.warning("job=%s stage=pipeline_skip reason=job_unavailable", job_id)
         return
     except Exception as exc:  # pragma: no cover - defensive fallback
         try:
@@ -235,5 +272,7 @@ def run_pipeline(job_id: str) -> None:
             job.error = JobError(code="PIPELINE_ERROR", message=str(exc))
             job.message = "Pipeline failed"
             _save_job(job)
+            logger.exception("job=%s stage=pipeline_failed error=%s", job_id, exc)
         except Exception:
+            logger.exception("job=%s stage=pipeline_failed_unpersisted", job_id)
             return

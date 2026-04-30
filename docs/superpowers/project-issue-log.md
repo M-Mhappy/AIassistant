@@ -556,3 +556,38 @@ Task 5 质量审查发现：`runner` 在导出阶段使用单一异常兜底，P
 - 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
 - 代码文件：`frontend/package.json`、`frontend/vitest.config.ts`、`frontend/src/test/setup.ts`、`frontend/src/App.tsx`、`frontend/src/App.test.tsx`
 - 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-016] Task 7 执行中断与测试路径误用
+- 时间：2026-04-30
+- 模块：Development Workflow / Backend Tests
+- 优先级：P2
+- 状态：closed
+
+### 现象
+Task 7 多次通过子代理执行时被中断，后续手动执行目标测试时，从 `backend` 目录运行了 `python -m pytest backend/tests/test_error_codes.py -q`，导致 pytest 报告找不到文件。
+
+### 影响
+开发进度反馈不清晰，且错误路径命令产生了无效失败信号，容易误判为代码问题。
+
+### 根因分析
+- 子代理执行时间过长且缺少中间可见进度。  
+- 当前 shell 工作目录已经是 `backend`，测试路径不应再带 `backend/` 前缀。
+
+### 解决措施
+- 改为主会话直接实现 Task 7，减少长时间不可见执行。  
+- 使用正确命令 `python -m pytest tests/test_error_codes.py -q`。  
+- 新增结构化日志工具 `backend/app/logger.py`，并在 runner 关键阶段输出 `job/stage/progress` 日志，便于后续排障。
+
+### 验证方式与结果
+- `python -m pytest tests/test_error_codes.py -q`：`3 passed`。  
+- `python -m pytest -q`：`30 passed`。
+
+### 预防措施（避免再次发生）
+- 长任务优先拆成短步骤并主动同步进度。  
+- 运行测试前确认当前工作目录，避免重复写路径前缀。  
+- 后续流水线改动必须保留结构化日志，方便定位失败阶段。
+
+### 相关链接
+- 计划文档：`docs/superpowers/plans/2026-04-30-ai-research-assistant-mvp.md`
+- 代码文件：`backend/app/logger.py`、`backend/app/pipeline/runner.py`、`backend/tests/test_error_codes.py`
+- 代码/提交：本任务未执行 commit（按要求）
