@@ -369,3 +369,79 @@ Task 2 回归测试无法通过，阻塞 Task 3 修复验收。
 - 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
 - 代码文件：`backend/app/api/jobs.py`、`backend/tests/test_jobs_api.py`
 - 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-011] Task 4 RED 阶段缺少摘要与抽取模块
+- 时间：2026-04-30
+- 模块：Backend Pipeline / Summarizing & Extracting
+- 优先级：P2
+- 状态：closed
+
+### 现象
+执行 `pytest backend/tests/test_extractor_schema.py` 首轮 RED 时，出现 `ModuleNotFoundError`（`app.pipeline.summarizer`、`app.pipeline.field_extractor`）和 runner 无 `summarize_texts` 接口错误。
+
+### 影响
+Task 4 无法进入行为断言阶段，流水线仅覆盖到搜索/抓取，摘要与结构化抽取链路缺失。
+
+### 根因分析
+Task 3 只完成到 `FETCHING -> DONE` 的最小闭环，尚未实现 Task 4 需要的摘要模块、字段规范化模块与 runner 新阶段接入。
+
+### 解决措施
+- 新增 `backend/app/pipeline/summarizer.py`，提供可控模板摘要函数 `summarize_texts(texts)`。  
+- 新增 `backend/app/pipeline/field_extractor.py`，提供 `normalize_item(raw)`，规范输出基础字段并将 `core_points/key_facts` 统一为 `list[str]`。  
+- 修改 `backend/app/pipeline/runner.py`，新增 `SUMMARIZING`、`EXTRACTING` 阶段与 `pipeline_history` 追踪，并更新相关 artifact 统计。  
+- 新增 `backend/tests/test_extractor_schema.py`，先 RED 再 GREEN 验证上述行为。
+
+### 验证方式与结果
+- `pytest backend/tests/test_extractor_schema.py`：`3 passed`。  
+- `pytest backend/tests`：`16 passed`。
+
+### 预防措施（避免再次发生）
+- 后续新增 pipeline 阶段时先在独立测试文件补 schema/状态追踪断言，再改 runner。  
+- 对 runner 扩展保持“阶段状态 + artifact 历史”双重可观测，避免只更新最终状态。
+
+### 相关链接
+- 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
+- 代码文件：`backend/app/pipeline/summarizer.py`、`backend/app/pipeline/field_extractor.py`、`backend/app/pipeline/runner.py`、`backend/tests/test_extractor_schema.py`
+- 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-012] Task 4 质量复核 blocker 修复（分隔/计数语义/产物追踪）
+- 时间：2026-04-30
+- 模块：Backend Pipeline / Extractor & Runner
+- 优先级：P1
+- 状态：closed
+
+### 现象
+质量复核发现 3 个 blocker：  
+1) `field_extractor` 对字符串列表输入未按 `;`/`；` 分隔；  
+2) `runner` 的 `summary_count` 存在“空输入仍记 1”语义偏差；  
+3) `summary` 与 `extracted_items` 缺少可追踪持久化产物，难以回放审计。
+
+### 影响
+结构化输出精度下降，指标解释性不足，流水线可观测与审计能力不达标。
+
+### 根因分析
+- 字段标准化逻辑仅做整体字符串清洗，未做分隔符切分。  
+- `summary_count` 依赖“summary 字符串是否非空”，而摘要模板在空输入下仍返回占位文本。  
+- runner 仅记录计数类 metadata，未持久化阶段产物内容。
+
+### 解决措施
+- 在 `backend/app/pipeline/field_extractor.py` 中为标量与列表项统一增加 `;`/`；` 分隔切分。  
+- 在 `backend/app/pipeline/runner.py` 中引入 `valid_input_texts`，将 `summary_count` 改为有效输入文本数。  
+- 在 runner 增加产物持久化：
+  - `artifact_paths` 写入 `summary_text`、`extracted_items_json`；  
+  - 同步落盘到 `jobs/<job_id>/artifacts/summary.txt` 与 `extracted_items.json`，并记录路径。
+- 补充测试覆盖上述场景。
+
+### 验证方式与结果
+- `pytest backend/tests/test_extractor_schema.py`：`5 passed`。  
+- `pytest backend/tests`：`18 passed`。
+
+### 预防措施（避免再次发生）
+- 对关键统计字段（如 `summary_count`）统一要求“语义来源可解释”，禁止布尔近似计数。  
+- 新增 pipeline 产物时同步满足“两层追踪”：`artifact_paths` 元信息 + 落盘可回放文件。  
+- 结构化字段标准化新增“中英文分隔符”兼容测试作为固定回归项。
+
+### 相关链接
+- 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
+- 代码文件：`backend/app/pipeline/field_extractor.py`、`backend/app/pipeline/runner.py`、`backend/tests/test_extractor_schema.py`
+- 代码/提交：本任务未执行 commit（按要求）

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
+
 from app import job_store
 from app.models import JobError, JobStatus
 from app.pipeline.content_fetcher import fetch_and_clean
+from app.pipeline.field_extractor import normalize_item
 from app.pipeline.query_rewriter import rewrite_queries
+from app.pipeline.summarizer import summarize_texts
 from app.pipeline.web_search import search_web
 
 
@@ -28,6 +32,39 @@ def _update_job(
     _save_job(job)
 
 
+def _tracked_artifacts(job_id: str, stage: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    job = job_store.get_job(job_id)
+    history = job.artifact_paths.get("pipeline_history", "")
+    steps = [item for item in history.split(">") if item]
+    steps.append(stage)
+    payload = {
+        "pipeline_stage": stage,
+        "pipeline_history": ">".join(steps),
+    }
+    if extra:
+        payload.update(extra)
+    return payload
+
+
+def _persist_pipeline_artifacts(job_id: str, summary: str, extracted_items: list[dict]) -> dict[str, str]:
+    artifact_dir = job_store.JOBS_ROOT / job_id / "artifacts"
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+
+    summary_file = artifact_dir / "summary.txt"
+    extracted_file = artifact_dir / "extracted_items.json"
+    extracted_json = json.dumps(extracted_items, ensure_ascii=False, indent=2)
+
+    summary_file.write_text(summary, encoding="utf-8")
+    extracted_file.write_text(extracted_json, encoding="utf-8")
+
+    return {
+        "summary_text": summary,
+        "extracted_items_json": extracted_json,
+        "summary_artifact_path": str(summary_file),
+        "extracted_artifact_path": str(extracted_file),
+    }
+
+
 def run_pipeline(job_id: str) -> None:
     try:
         job = job_store.get_job(job_id)
@@ -37,10 +74,13 @@ def run_pipeline(job_id: str) -> None:
             status=JobStatus.SEARCHING,
             progress=30,
             message=f"Searching with {len(queries)} queries",
-            artifact_updates={
-                "pipeline_stage": "searching",
-                "pipeline_note": "query rewrite completed",
-            },
+            artifact_updates=_tracked_artifacts(
+                job_id,
+                "searching",
+                {
+                    "pipeline_note": "query rewrite completed",
+                },
+            ),
         )
 
         search_results = []
@@ -52,25 +92,84 @@ def run_pipeline(job_id: str) -> None:
             status=JobStatus.FETCHING,
             progress=55,
             message=f"Fetching content from {len(search_results)} results",
-            artifact_updates={
-                "pipeline_stage": "fetching",
-                "search_query_count": str(len(queries)),
-                "search_result_count": str(len(search_results)),
-            },
+            artifact_updates=_tracked_artifacts(
+                job_id,
+                "fetching",
+                {
+                    "search_query_count": str(len(queries)),
+                    "search_result_count": str(len(search_results)),
+                },
+            ),
         )
 
+        fetched_contents = []
         for result in search_results[:3]:
-            fetch_and_clean(result.url)
+            fetched_contents.append(fetch_and_clean(result.url))
+
+        _update_job(
+            job_id,
+            status=JobStatus.SUMMARIZING,
+            progress=75,
+            message=f"Summarizing {len(fetched_contents)} fetched documents",
+            artifact_updates=_tracked_artifacts(
+                job_id,
+                "summarizing",
+                {
+                    "fetched_doc_count": str(len(fetched_contents)),
+                },
+            ),
+        )
+
+        valid_input_texts = [content.text for content in fetched_contents if content.text.strip()]
+        summary = summarize_texts(valid_input_texts)
+
+        _update_job(
+            job_id,
+            status=JobStatus.EXTRACTING,
+            progress=90,
+            message="Extracting structured fields",
+            artifact_updates=_tracked_artifacts(
+                job_id,
+                "extracting",
+                {
+                    "summary_count": str(len(valid_input_texts)),
+                },
+            ),
+        )
+
+        extracted_items = []
+        for content in fetched_contents:
+            extracted_items.append(
+                normalize_item(
+                    {
+                        "title": content.title,
+                        "source_url": content.url,
+                        "publish_time": "",
+                        "core_points": summary.splitlines()[1:3] if summary else [],
+                        "key_facts": [content.text],
+                        "conclusion": "Generated from fetched source.",
+                        "evidence_snippets": [content.text],
+                        "confidence": 0.5,
+                    }
+                )
+            )
+
+        persisted_artifacts = _persist_pipeline_artifacts(job_id, summary, extracted_items)
 
         _update_job(
             job_id,
             status=JobStatus.DONE,
             progress=100,
             message="Pipeline finished successfully",
-            artifact_updates={
-                "pipeline_stage": "done",
-                "pipeline_note": "pipeline completed",
-            },
+            artifact_updates=_tracked_artifacts(
+                job_id,
+                "done",
+                {
+                    "pipeline_note": "pipeline completed",
+                    "extracted_item_count": str(len(extracted_items)),
+                    **persisted_artifacts,
+                },
+            ),
         )
     except (job_store.JobNotFoundError, job_store.JobStoreError):
         return
