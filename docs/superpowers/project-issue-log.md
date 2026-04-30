@@ -625,3 +625,38 @@ Task 8 更新 `README.md` 时被中断，需要确认文件是否出现半写入
 - 运行手册：`docs/runbook.md`
 - README：`README.md`
 - 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-018] 前端创建任务失败：Vite 未代理 API 请求
+- 时间：2026-04-30
+- 模块：Frontend / Backend Integration
+- 优先级：P1
+- 状态：closed
+
+### 现象
+后端 `/api/health` 可访问，前端页面也能打开，但点击“生成报告”后提示“任务创建失败，请稍后重试”。
+
+### 影响
+用户无法通过前端创建 job，MVP 主链路在 UI 层被阻断。
+
+### 根因分析
+前端 `createJob()` 使用相对路径 `/api/jobs`，但项目缺少 Vite dev server 代理配置。开发模式下浏览器会把请求发到前端服务（如 `localhost:5173/api/jobs`），而不是后端 `127.0.0.1:8000/api/jobs`。
+
+### 解决措施
+- 新增 `frontend/vite.config.ts`，将 `/api` 代理到 `http://127.0.0.1:8000`。  
+- 避免引入额外未安装依赖，配置中不使用 `@vitejs/plugin-react`。  
+- 保留 Vitest 的 `jsdom` 与 setup 配置。
+
+### 验证方式与结果
+- 直连后端创建 job：`POST http://127.0.0.1:8000/api/jobs` 返回 `201 Created`。  
+- `cd frontend && npm test`：`2 passed`。  
+- `cd frontend && npm run build`：构建成功。
+
+### 预防措施（避免再次发生）
+- 前端使用相对 API 路径时，必须同步配置开发代理。  
+- 新增 Vite 配置时先检查依赖是否已安装，避免引入未声明插件。  
+- 联调失败时优先区分：后端接口失败、前端代理失败、浏览器页面失败。
+
+### 相关链接
+- 代码文件：`frontend/vite.config.ts`、`frontend/src/api.ts`
+- 运行手册：`docs/runbook.md`
+- 代码/提交：本任务未执行 commit（按要求）
