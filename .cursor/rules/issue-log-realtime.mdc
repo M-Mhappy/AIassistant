@@ -1,0 +1,22 @@
+---
+description: Realtime issue log updates for this project
+alwaysApply: true
+---
+
+# Realtime Issue Logging
+
+For this workspace, maintain the issue log at `docs/superpowers/project-issue-log.md`.
+
+When any of these happen, append a new issue entry:
+- runtime errors, test failures, or integration failures
+- requirement misunderstanding or scope rework
+- repeated bug patterns or risky design decisions
+- significant debugging conclusions worth reusing
+
+Entry requirements:
+- Use the template fields in the log file
+- Include clear root cause analysis and prevention actions
+- Record how the fix was verified
+- Update status from `open` -> `monitoring` -> `closed` as progress changes
+
+Keep entries concise, factual, and actionable.
