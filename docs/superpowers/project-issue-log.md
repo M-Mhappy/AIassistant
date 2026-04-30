@@ -228,3 +228,81 @@ Task 1 的后端健康检查用例无法运行，影响基线可验证性。
 ### 相关链接
 - 计划文档：`docs/superpowers/plans/2026-04-30-ai-research-assistant-mvp.md`
 - 当前工作区：`c:/AIassisant/.worktrees/task2-jobs-api`
+
+## [ISSUE-20260430-007] Task 2 Job 存储并发与异常处理阻塞
+- 时间：2026-04-30
+- 模块：Backend Jobs API / Job Store
+- 优先级：P1
+- 状态：monitoring
+
+### 现象
+Task 2 评审发现两个质量阻塞：  
+1) `job.json` 使用直接覆盖写入，存在并发读取半文件风险；  
+2) 读取损坏 JSON 或写入失败时会抛出未受控异常，API 返回风格不一致（非统一 `detail.code/detail.message`）。
+
+### 影响
+在高并发或磁盘异常场景下，任务查询接口可能出现不可预测错误，客户端难以做稳定重试与错误处理。
+
+### 根因分析
+- 存储层缺少“临时文件 + replace”原子写策略；  
+- 存储层未抽象领域异常（not found/store error），导致异常传播到 API 边界时不受控；  
+- API 层缺少统一错误映射函数。
+
+### 解决措施
+- 在 `backend/app/job_store.py` 引入原子写：先写临时文件，再 `replace` 到目标 `job.json`。  
+- 新增 `JobNotFoundError`、`JobStoreError`，统一封装读取 JSON/模型校验/文件 IO 异常。  
+- 在 `backend/app/api/jobs.py` 增加统一 `_api_error(...)`，对 Task 2 接口错误统一返回：
+  - `JOB_NOT_FOUND`（404）
+  - `JOB_STORE_ERROR`（500）
+- 补充失败场景测试：损坏 job 文件、存储路径异常导致写入失败。
+
+### 验证方式与结果
+- 先执行新增失败测试（RED）：`backend/tests/test_jobs_api.py` 出现 2 个失败，复现阻塞。  
+- 修复后执行：`pytest backend/tests/test_jobs_api.py`，结果 `5 passed`。  
+- 全量后端回归：`pytest backend/tests`，结果 `6 passed`。
+
+### 预防措施（避免再次发生）
+- 后续新增本地文件持久化逻辑时默认采用原子写，不允许直接覆盖写。  
+- API 边界统一走错误映射函数，禁止裸异常穿透。  
+- 对“损坏文件/磁盘异常”纳入回归测试清单，避免只验证 happy path。
+
+### 相关链接
+- 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
+- 代码文件：`backend/app/job_store.py`、`backend/app/api/jobs.py`、`backend/tests/test_jobs_api.py`
+- 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-008] Task 2 请求校验错误结构不统一
+- 时间：2026-04-30
+- 模块：Backend API Error Handling
+- 优先级：P1
+- 状态：monitoring
+
+### 现象
+`POST /api/jobs` 请求体字段不合法（如空 `task`）时，FastAPI 默认返回 422 且 `detail` 为错误列表，与 Task 2 统一错误结构 `detail.code/detail.message` 不一致。
+
+### 影响
+前端需要为 422 单独分支解析，增加错误处理复杂度，并破坏“统一错误契约”。
+
+### 根因分析
+应用入口未注册全局 `RequestValidationError` 处理器，导致框架默认响应直接透出。
+
+### 解决措施
+- 在 `backend/app/main.py` 增加全局 `RequestValidationError` 异常处理。  
+- 将默认 422 映射为：
+  `{"detail":{"code":"INVALID_REQUEST","message":"..."}}`。  
+- 保持业务错误结构不变：`JOB_NOT_FOUND`、`JOB_STORE_ERROR` 继续使用既有统一格式。
+- 在 `backend/tests/test_jobs_api.py` 新增空 `task` 用例，断言 `422` 且 `detail.code == "INVALID_REQUEST"`。
+
+### 验证方式与结果
+- RED：新增用例先失败（原始返回 `detail` 为列表，索引 `code` 报错）。  
+- GREEN：修复后执行 `pytest backend/tests/test_jobs_api.py`，结果 `6 passed`。  
+- 全量回归：`pytest backend/tests`，结果 `7 passed`。
+
+### 预防措施（避免再次发生）
+- 后续新增接口统一依赖全局校验异常映射，禁止直接使用默认 422 响应结构。  
+- 在 API 回归测试中固定加入至少一个无效入参断言，校验 `INVALID_REQUEST` 错误契约。
+
+### 相关链接
+- 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
+- 代码文件：`backend/app/main.py`、`backend/tests/test_jobs_api.py`
+- 代码/提交：本任务未执行 commit（按要求）
