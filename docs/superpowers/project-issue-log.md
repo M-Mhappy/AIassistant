@@ -591,3 +591,37 @@ Task 7 多次通过子代理执行时被中断，后续手动执行目标测试�
 - 计划文档：`docs/superpowers/plans/2026-04-30-ai-research-assistant-mvp.md`
 - 代码文件：`backend/app/logger.py`、`backend/app/pipeline/runner.py`、`backend/tests/test_error_codes.py`
 - 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-017] Task 8 交付文档中断后恢复与验证闭环
+- 时间：2026-04-30
+- 模块：Documentation / Delivery Verification
+- 优先级：P2
+- 状态：closed
+
+### 现象
+Task 8 更新 `README.md` 时被中断，需要确认文件是否出现半写入，并继续完成交付文档。
+
+### 影响
+如果未检查文件状态就继续写入，可能导致 README 内容重复、缺段或格式不一致。
+
+### 根因分析
+长补丁执行过程中被中断，写入是否完成不确定。
+
+### 解决措施
+- 先读取 `README.md` 与 `git status`，确认 README 未被半写入。  
+- 新增 `docs/runbook.md`，补充启动、E2E 冒烟、测试和排错步骤。  
+- 更新 `README.md`，补充当前能力、快速开始、测试命令和学习提示。
+
+### 验证方式与结果
+- `cd backend && python -m pytest -q`：`30 passed`。  
+- `cd frontend && npm test`：`2 passed`。  
+- `cd frontend && npm run build`：构建成功。
+
+### 预防措施（避免再次发生）
+- 文档大改被中断后，先读文件再继续，避免重复写入。  
+- 交付文档必须配套自动化验证结果，不能只写启动步骤。
+
+### 相关链接
+- 运行手册：`docs/runbook.md`
+- README：`README.md`
+- 代码/提交：本任务未执行 commit（按要求）
