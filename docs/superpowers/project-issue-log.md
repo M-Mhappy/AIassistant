@@ -519,3 +519,40 @@ Task 5 质量审查发现：`runner` 在导出阶段使用单一异常兜底，P
 - 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
 - 代码文件：`backend/app/api/jobs.py`、`backend/tests/test_download_api.py`
 - 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-015] Task 6 前端测试基建缺失与定时器阻塞
+- 时间：2026-04-30
+- 模块：Frontend Testing / Task Flow
+- 优先级：P1
+- 状态：closed
+
+### 现象
+在 Task 6 按 TDD 首次执行 `npm test` 时，前端缺少测试脚本与测试框架；补齐后又出现 `React is not defined` 与“假定时器 + userEvent”导致测试超时。
+
+### 影响
+无法稳定执行 RED-GREEN 循环，阻塞“前端任务创建/轮询/下载”的功能交付验证。
+
+### 根因分析
+- Task 1 骨架仅包含构建链路，未包含 Vitest/Testing Library。  
+- 当前 TSX 运行时仍依赖显式 `React` 导入。  
+- 在轮询场景中使用假定时器会与 `userEvent` 内部异步机制产生阻塞。
+
+### 解决措施
+- 为 `frontend/package.json` 增加 `test` 脚本与最小测试依赖（`vitest`、`jsdom`、`@testing-library/*`）。  
+- 新增 `frontend/vitest.config.ts` 与 `frontend/src/test/setup.ts`。  
+- 在 `App.tsx` 补显式 `React` 导入。  
+- 将轮询测试切换为真实定时器 + `waitFor`（2.5s 超时）以避免阻塞。
+
+### 验证方式与结果
+- `cd frontend && npm test`：`1 passed (2 tests)`。  
+- `cd frontend && npm run build`：构建成功。
+
+### 预防措施（避免再次发生）
+- 新建前端骨架时默认同时落地最小测试链路（脚本 + 环境 + setup）。  
+- 轮询/计时器类用例优先使用真实定时器，只有必要时才引入假定时器并配套 `advanceTimers` 策略。  
+- 在测试失败排查时先区分“环境失败”和“行为失败”，避免混淆 RED 反馈。
+
+### 相关链接
+- 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
+- 代码文件：`frontend/package.json`、`frontend/vitest.config.ts`、`frontend/src/test/setup.ts`、`frontend/src/App.tsx`、`frontend/src/App.test.tsx`
+- 代码/提交：本任务未执行 commit（按要求）
