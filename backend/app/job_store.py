@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -39,8 +40,13 @@ def _write_job_atomic(job_file: Path, content: str) -> None:
 def create_job(task: str, language: str) -> Job:
     job_id = f"job_{uuid4().hex[:12]}"
     job = Job.queued(job_id=job_id, task=task, language=language)
+    return save_job(job)
+
+
+def save_job(job: Job) -> Job:
+    job.updated_at = datetime.now(timezone.utc)
     try:
-        _write_job_atomic(_job_file(job_id), job.model_dump_json(indent=2))
+        _write_job_atomic(_job_file(job.job_id), job.model_dump_json(indent=2))
         return job
     except OSError as exc:
         raise JobStoreError("Failed to persist job") from exc

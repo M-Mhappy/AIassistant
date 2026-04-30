@@ -32,7 +32,7 @@ def test_create_job_returns_id_and_status_and_persists_file(monkeypatch, tmp_pat
     saved_payload = json.loads(job_file.read_text(encoding="utf-8"))
     assert saved_payload["task"] == "Summarize this paper"
     assert saved_payload["language"] == "zh-CN"
-    assert saved_payload["status"] == "queued"
+    assert saved_payload["status"] in {"queued", "searching", "fetching", "done"}
 
 
 def test_get_job_returns_full_job(monkeypatch, tmp_path: Path) -> None:
@@ -51,11 +51,11 @@ def test_get_job_returns_full_job(monkeypatch, tmp_path: Path) -> None:
     assert payload["job_id"] == job_id
     assert payload["task"] == "Draft outline"
     assert payload["language"] == "en"
-    assert payload["status"] == "queued"
-    assert payload["progress"] == 0
-    assert payload["message"] == ""
+    assert payload["status"] in {"queued", "searching", "fetching", "done"}
+    assert 0 <= payload["progress"] <= 100
+    assert isinstance(payload["message"], str)
     assert payload["error"] is None
-    assert payload["artifact_paths"] == {}
+    assert isinstance(payload["artifact_paths"], dict)
     assert "created_at" in payload
     assert "updated_at" in payload
 

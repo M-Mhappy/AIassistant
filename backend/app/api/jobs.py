@@ -1,7 +1,8 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from app import job_store
 from app.models import CreateJobRequest, CreateJobResponse, Job
+from app.pipeline.runner import run_pipeline
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -11,12 +12,11 @@ def _api_error(status_code: int, code: str, message: str) -> HTTPException:
         status_code=status_code,
         detail={"code": code, "message": message},
     )
-
-
 @router.post("", response_model=CreateJobResponse, status_code=201)
-def create_job(request: CreateJobRequest) -> CreateJobResponse:
+def create_job(request: CreateJobRequest, background_tasks: BackgroundTasks) -> CreateJobResponse:
     try:
         job = job_store.create_job(task=request.task, language=request.language)
+        background_tasks.add_task(run_pipeline, job.job_id)
         return CreateJobResponse(job_id=job.job_id, status=job.status)
     except job_store.JobStoreError as exc:
         raise _api_error(500, "JOB_STORE_ERROR", "Job store unavailable") from exc

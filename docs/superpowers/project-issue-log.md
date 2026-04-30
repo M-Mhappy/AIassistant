@@ -306,3 +306,66 @@ Task 2 评审发现两个质量阻塞：
 - 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
 - 代码文件：`backend/app/main.py`、`backend/tests/test_jobs_api.py`
 - 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-009] Task 3 初次 RED 阶段模块缺失导致收集失败
+- 时间：2026-04-30
+- 模块：Backend Pipeline / Test Bootstrap
+- 优先级：P2
+- 状态：closed
+
+### 现象
+在新增 `backend/tests/test_pipeline_runner.py` 后首次执行 `pytest backend/tests/test_pipeline_runner.py`，测试收集阶段报错：`ModuleNotFoundError: No module named 'app.pipeline'`。
+
+### 影响
+Task 3 无法进入功能断言阶段，TDD 的 RED 只验证到“模块不存在”。
+
+### 根因分析
+Task 3 目标模块（`query_rewriter.py`、`web_search.py`、`content_fetcher.py`、`runner.py`）尚未创建，测试导入失败属于预期的首轮 RED 失败。
+
+### 解决措施
+按最小实现创建 4 个流水线模块，并在 `backend/app/api/jobs.py` 增加 `BackgroundTasks` 触发异步流水线入口；随后修复 `query_rewriter.py` 的重复内容导致的语法错误。
+
+### 验证方式与结果
+- `pytest backend/tests/test_pipeline_runner.py`：`5 passed`。  
+- `pytest backend/tests`：`12 passed`。
+
+### 预防措施（避免再次发生）
+- 保持“先写测试、先看失败、再补实现”的 TDD 顺序。  
+- 新增模块文件后先执行目标测试，优先解决导入/语法类基础阻塞，再推进行为测试。
+
+### 相关链接
+- 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
+- 代码文件：`backend/tests/test_pipeline_runner.py`、`backend/app/pipeline/runner.py`、`backend/app/api/jobs.py`
+- 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-010] Task 3 单层后台执行引发 Task2 状态断言回归
+- 时间：2026-04-30
+- 模块：Backend Jobs API / Tests
+- 优先级：P1
+- 状态：closed
+
+### 现象
+将任务创建后的触发机制改为 `background_tasks.add_task(run_pipeline, job_id)` 后，`pytest backend/tests` 中 `test_jobs_api.py` 出现失败：原有断言预期 `status=queued`、`artifact_paths={}`，实际可能已推进到 `done` 并写入流水线元数据。
+
+### 影响
+Task 2 回归测试无法通过，阻塞 Task 3 修复验收。
+
+### 根因分析
+`TestClient` 会在请求生命周期内执行 `BackgroundTasks`，因此创建后立即读取任务时，状态可能已被流水线推进，不再稳定停留在 `queued`。
+
+### 解决措施
+- 保留单层异步机制（不再使用额外 `Thread`）。  
+- 将 `backend/tests/test_jobs_api.py` 的两处“创建后即时状态”断言改为可兼容后台推进的区间断言；保留错误契约断言（`JOB_NOT_FOUND` / `JOB_STORE_ERROR` / `INVALID_REQUEST`）不变。
+
+### 验证方式与结果
+- `pytest backend/tests/test_pipeline_runner.py`：`6 passed`。  
+- `pytest backend/tests`：`13 passed`。
+
+### 预防措施（避免再次发生）
+- 对带 `BackgroundTasks` 的接口测试避免硬编码瞬时状态，优先断言错误契约和最终一致性。  
+- 新增异步阶段后同步评估既有测试是否依赖“立即状态不变”假设。
+
+### 相关链接
+- 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
+- 代码文件：`backend/app/api/jobs.py`、`backend/tests/test_jobs_api.py`
+- 代码/提交：本任务未执行 commit（按要求）
