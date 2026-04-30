@@ -141,10 +141,14 @@ def run_pipeline(job_id: str) -> None:
         fetched_contents = []
         for result in search_results[:3]:
             fetched_contents.append(fetch_and_clean(result.url))
+        readable_contents = [content for content in fetched_contents if content.text.strip()]
+        failed_fetch_count = len(fetched_contents) - len(readable_contents)
         logger.info(
-            "job=%s stage=content_fetch fetched_count=%s",
+            "job=%s stage=content_fetch fetched_count=%s readable_count=%s failed_count=%s",
             job_id,
             len(fetched_contents),
+            len(readable_contents),
+            failed_fetch_count,
         )
 
         _update_job(
@@ -156,12 +160,13 @@ def run_pipeline(job_id: str) -> None:
                 job_id,
                 "summarizing",
                 {
-                    "fetched_doc_count": str(len(fetched_contents)),
+                    "fetched_doc_count": str(len(readable_contents)),
+                    "fetch_failed_count": str(failed_fetch_count),
                 },
             ),
         )
 
-        valid_input_texts = [content.text for content in fetched_contents if content.text.strip()]
+        valid_input_texts = [content.text for content in readable_contents]
         summary = summarize_texts(valid_input_texts)
         logger.info(
             "job=%s stage=summarize valid_input_count=%s",
@@ -184,7 +189,7 @@ def run_pipeline(job_id: str) -> None:
         )
 
         extracted_items = []
-        for content in fetched_contents:
+        for content in readable_contents:
             extracted_items.append(
                 normalize_item(
                     {

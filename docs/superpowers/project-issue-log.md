@@ -660,3 +660,79 @@ Task 8 更新 `README.md` 时被中断，需要确认文件是否出现半写入
 - 代码文件：`frontend/vite.config.ts`、`frontend/src/api.ts`
 - 运行手册：`docs/runbook.md`
 - 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-019] Serper 接入前先搭建无 Key 可测代码结构
+- 时间：2026-04-30
+- 模块：Backend Search Provider
+- 优先级：P2
+- 状态：closed
+
+### 现象
+准备接入真实通用网页搜索时，暂时还没有 Serper API Key。
+
+### 影响
+如果直接依赖真实 API 开发，会导致测试不可重复，也可能因为 Key 未配置而阻断本地 MVP 链路。
+
+### 根因分析
+外部 API 属于不稳定边界，开发阶段需要先把 provider 结构、响应解析和 fallback 行为独立出来。
+
+### 解决措施
+- 在 `backend/app/pipeline/web_search.py` 增加 `search_web_with_serper(...)`，封装 Serper 请求和响应解析。  
+- 无 `SERPER_API_KEY` 时继续使用 mock fallback，保证本地链路不被外部服务阻断。  
+- 新增 `backend/tests/test_serper_web_search.py`，用 fake httpx transport 验证 Serper JSON 解析、URL 去重和无 Key fallback。
+- 在 `.gitignore` 中忽略 `.env` / `.env.*`，避免 API Key 泄露。
+
+### 验证方式与结果
+- `python -m pytest tests/test_serper_web_search.py -q`：`2 passed`。  
+- `python -m pytest -q`：`32 passed`。
+
+### 预防措施（避免再次发生）
+- 外部 API 接入先写 provider 层测试，不直接把 HTTP 调用散落在 runner 中。  
+- API Key 只通过环境变量注入，不写入代码、不提交 `.env`。
+
+### 相关链接
+- 代码文件：`backend/app/pipeline/web_search.py`、`backend/tests/test_serper_web_search.py`
+- 运行说明：`README.md`、`docs/runbook.md`
+- 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-020] 正文抓取实现时测试被外部依赖和真实网络阻断
+- 时间：2026-04-30
+- 模块：Backend Content Fetcher / Tests
+- 优先级：P2
+- 状态：closed
+
+### 现象
+实现真实正文抓取后，后端测试一开始因 `ModuleNotFoundError: No module named 'trafilatura'` 在收集阶段失败；修复后，全量测试又出现耗时过长和失败。
+
+### 影响
+如果模块导入阶段强依赖未安装的正文解析库，会导致整个后端无法启动或测试无法运行。测试访问真实 `example.com` 或真实 Serper 配置，也会造成测试慢、不稳定，甚至消耗外部 API 配额。
+
+### 根因分析
+- `content_fetcher.py` 在模块顶层直接导入 `trafilatura`，当前本地环境尚未安装该依赖。  
+- 旧测试直接调用 `fetch_and_clean("https://example.com/post")`，触发真实 HTTP 请求并返回 404。  
+- Serper API Key 已被 `config.py` 在模块导入时读取，测试中只删除环境变量不能改变已缓存的 `config.SERPER_API_KEY`。
+- FastAPI `TestClient` 会同步执行 `BackgroundTasks`，创建 job 的 API 测试如果不 mock `run_pipeline`，会间接触发真实搜索/抓取，导致全量测试从亚秒级变成几十秒。
+
+### 解决措施
+- 将 `trafilatura` 改为可选依赖：安装时优先使用，未安装时自动回退到内置 `HTMLParser` 正文解析。  
+- 为 `fetch_and_clean` 增加可注入 `httpx.Client` 参数，测试用 fake transport，不访问真实网络。  
+- 在相关测试中直接 monkeypatch `app.pipeline.web_search.config.SERPER_API_KEY`，确保 fallback 行为可重复。
+- 在 API 测试中 monkeypatch `app.api.jobs.run_pipeline` 为 no-op，避免测试创建 job 时同步执行完整 pipeline。
+- runner 只对有正文的抓取结果做总结和字段抽取，失败抓取不再生成空报告条目，并通过 `fetch_failed_count` 记录失败数量。
+
+### 验证方式与结果
+- `python -m pytest tests/test_content_fetcher.py -q`：`2 passed`。  
+- `python -m pytest tests/test_pipeline_runner.py::test_run_pipeline_excludes_failed_fetches_from_extracted_items -q`：`1 passed`。  
+- `python -m pytest tests/test_pipeline_runner.py tests/test_content_fetcher.py -q`：`9 passed`，耗时约 `0.56s`。  
+- `python -m pytest tests/test_jobs_api.py -q`：`6 passed`，耗时约 `0.55s`。  
+- `python -m pytest -q`：`35 passed`，耗时约 `0.77s`。
+
+### 预防措施（避免再次发生）
+- 单元测试默认不能访问真实网络，外部 HTTP 一律用 fake transport 或 mock。  
+- 外部依赖如果在 Windows 上可能安装失败，应避免在模块导入阶段让主程序硬失败。  
+- 环境变量被配置模块缓存后，测试要 patch 配置对象本身，而不是只改 `os.environ`。
+- FastAPI 后台任务相关 API 测试要明确判断：测试的是“是否调度任务”，还是“任务执行结果”；前者应 mock 后台任务，后者再单独测 runner。
+
+### 相关链接
+- 代码文件：`backend/app/pipeline/content_fetcher.py`、`backend/tests/test_content_fetcher.py`
+- 代码/提交：本任务未执行 commit（按要求）

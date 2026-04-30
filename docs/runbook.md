@@ -26,6 +26,12 @@ cd backend
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
+如果要启用真实 Serper 搜索，请先设置环境变量：
+```powershell
+$env:SERPER_API_KEY="你的Serper API Key"
+python -m uvicorn app.main:app --reload --port 8000
+```
+
 健康检查：
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/api/health
@@ -85,3 +91,7 @@ MVP 当前 PDF 为可下载占位产物。若 `weasyprint` 因 Windows 系统依
 
 ### 下载返回 `EXPORT_FAILED`
 通常代表报告产物不存在、PDF 导出失败，或 artifact 路径未通过安全校验。优先查看后端日志中的 `job=<id> stage=<stage>` 记录。
+
+### 搜索结果仍然是 `example.com`
+说明后端没有读取到 `SERPER_API_KEY`，系统正在使用 mock fallback。  
+请确认是在启动后端的同一个 PowerShell 会话里设置了 `$env:SERPER_API_KEY`，然后重启后端。

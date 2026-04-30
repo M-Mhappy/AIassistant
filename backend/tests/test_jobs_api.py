@@ -13,8 +13,16 @@ def _set_jobs_root(monkeypatch, tmp_path: Path) -> Path:
     return jobs_root
 
 
+def _disable_background_pipeline(monkeypatch) -> None:
+    def fake_run_pipeline(job_id: str) -> None:
+        return None
+
+    monkeypatch.setattr("app.api.jobs.run_pipeline", fake_run_pipeline)
+
+
 def test_create_job_returns_id_and_status_and_persists_file(monkeypatch, tmp_path: Path) -> None:
     jobs_root = _set_jobs_root(monkeypatch, tmp_path)
+    _disable_background_pipeline(monkeypatch)
     client = TestClient(app)
 
     response = client.post(
@@ -37,6 +45,7 @@ def test_create_job_returns_id_and_status_and_persists_file(monkeypatch, tmp_pat
 
 def test_get_job_returns_full_job(monkeypatch, tmp_path: Path) -> None:
     _set_jobs_root(monkeypatch, tmp_path)
+    _disable_background_pipeline(monkeypatch)
     client = TestClient(app)
 
     create_response = client.post(

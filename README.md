@@ -6,7 +6,8 @@
 
 - Web 页面提交任务
 - 后端 Job API 与状态机
-- mock 搜索与正文抓取流水线
+- Serper 搜索结构（未配置 Key 时自动回退 mock 搜索）
+- 真实网页正文抓取流水线（抓取失败时跳过空内容）
 - 模板化摘要与结构化字段抽取
 - Markdown/PDF 报告产物下载
 - 结构化错误码与流水线日志
@@ -23,6 +24,12 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 python -m pytest -q
 python -m uvicorn app.main:app --reload --port 8000
+```
+
+如需启用真实 Serper 搜索，在启动后端前设置：
+
+```powershell
+$env:SERPER_API_KEY="你的Serper API Key"
 ```
 
 健康检查：
