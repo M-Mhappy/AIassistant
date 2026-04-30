@@ -74,6 +74,46 @@ def test_run_pipeline_finishes_with_done_and_progress_100(monkeypatch, tmp_path:
     assert "pipeline_note" in updated.artifact_paths
 
 
+def test_run_pipeline_downgrades_to_partial_done_when_pdf_export_fails(
+    monkeypatch, tmp_path: Path
+) -> None:
+    jobs_root = _set_jobs_root(monkeypatch, tmp_path)
+    job = job_store.create_job(task="build ai research assistant", language="zh-CN")
+
+    def fake_rewrite(task: str) -> list[str]:
+        return [f"{task} query a"]
+
+    def fake_search(query: str) -> list[SearchResult]:
+        return [
+            SearchResult(
+                title="result",
+                url=f"https://example.com/{query.replace(' ', '-')}",
+                snippet="snippet",
+                query_source=query,
+            )
+        ]
+
+    def fake_save_report_files(job_id: str, report_markdown: str) -> dict[str, str]:
+        artifact_dir = jobs_root / job_id / "artifacts"
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        report_md = artifact_dir / "report.md"
+        report_md.write_text(report_markdown, encoding="utf-8")
+        raise RuntimeError("pdf export failed")
+
+    monkeypatch.setattr("app.pipeline.runner.rewrite_queries", fake_rewrite)
+    monkeypatch.setattr("app.pipeline.runner.search_web", fake_search)
+    monkeypatch.setattr("app.pipeline.runner.save_report_files", fake_save_report_files)
+
+    run_pipeline(job.job_id)
+    updated = job_store.get_job(job.job_id)
+
+    assert updated.status == JobStatus.PARTIAL_DONE
+    assert updated.error is not None
+    assert updated.error.code == "EXPORT_FAILED"
+    assert "report_md" in updated.artifact_paths
+    assert "report_pdf" not in updated.artifact_paths
+
+
 def test_run_pipeline_does_not_use_job_store_private_writers(monkeypatch, tmp_path: Path) -> None:
     _set_jobs_root(monkeypatch, tmp_path)
     job = job_store.create_job(task="private api check", language="zh-CN")

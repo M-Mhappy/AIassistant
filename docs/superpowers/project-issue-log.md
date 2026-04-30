@@ -445,3 +445,77 @@ Task 3 只完成到 `FETCHING -> DONE` 的最小闭环，尚未实现 Task 4 需
 - 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
 - 代码文件：`backend/app/pipeline/field_extractor.py`、`backend/app/pipeline/runner.py`、`backend/tests/test_extractor_schema.py`
 - 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-013] Task 5 导出失败分支未对齐 partial_done 规格
+- 时间：2026-04-30
+- 模块：Backend Pipeline / Download API
+- 优先级：P1
+- 状态：closed
+
+### 现象
+Task 5 质量审查发现：`runner` 在导出阶段使用单一异常兜底，PDF 导出失败会直接将任务置为 `failed`，未按规格进入 `partial_done` 并保留 Markdown 下载能力。
+
+### 影响
+不满足设计文档中“Markdown 成功、PDF 失败时允许下载 md”的核心降级路径，导致导出阶段可用性下降，前端无法稳定提示“部分完成”。
+
+### 根因分析
+- 导出逻辑将 `report.md` 与 `report.pdf` 生成绑定在同一函数内，且缺少分支级异常处理。  
+- 全局 `except Exception` 统一写入 `PIPELINE_ERROR`，覆盖了导出阶段细分语义（如 `EXPORT_FAILED` 与 `partial_done`）。
+
+### 解决措施
+- 将导出拆为“先保证 Markdown 成功落盘，再尝试 PDF 生成”的两段式流程。  
+- 对 PDF 失败单独捕获：设置 `status=partial_done`、`error.code=EXPORT_FAILED`，并保留 `report_md` 路径。  
+- 下载接口增加 `partial_done + format=pdf` 的明确错误返回约定（建议 `EXPORT_FAILED`），并补测试断言。
+
+### 验证方式与结果
+- 代码审查对照 `docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md` 第 3.4、5.6 节确认偏差。  
+- 修复后执行 `pytest backend/tests`，结果 `27 passed`。  
+- 新增回归覆盖：
+  - `partial_done + md` 下载成功；
+  - `partial_done + pdf` 返回 `EXPORT_FAILED`；
+  - 导出失败降级为 `partial_done` 且保留 `report_md`。
+
+### 预防措施（避免再次发生）
+- 为状态机每个异常转移增加最少 1 条测试（尤其 `partial_done`）。  
+- 为关键错误码建立“规格到测试”的追踪清单，避免仅验证 happy path。  
+- 评审清单中固定加入“降级路径是否可下载”检查项。
+
+### 相关链接
+- 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
+- 代码文件：`backend/app/pipeline/runner.py`、`backend/app/report_builder.py`、`backend/app/api/jobs.py`、`backend/tests/test_download_api.py`
+- 代码/提交：本任务未执行 commit（按要求）
+
+## [ISSUE-20260430-014] Task 5 下载接口存在 artifact_path 越界读取风险
+- 时间：2026-04-30
+- 模块：Backend Download API Security
+- 优先级：P1
+- 状态：closed
+
+### 现象
+下载接口直接信任 `job.artifact_paths`，当该字段被污染为工作目录外路径时，接口可能读取并返回非本任务文件。
+
+### 影响
+存在越界读取风险，破坏作业隔离边界，可能导致敏感文件被误下载。
+
+### 根因分析
+`/api/jobs/{job_id}/download` 仅校验“路径存在且是文件”，未校验路径是否归属 `jobs/<job_id>/artifacts` 受信根目录。
+
+### 解决措施
+- 在 `backend/app/api/jobs.py` 增加受信路径校验：仅允许下载解析后仍位于 `JOBS_ROOT/<job_id>/artifacts` 下的文件。  
+- 非法路径统一返回 `EXPORT_FAILED`（500），保持既有错误契约。  
+- 补充越界路径测试用例，覆盖被污染的 `artifact_paths` 场景。
+
+### 验证方式与结果
+- RED：新增 `test_download_rejects_out_of_job_artifact_path`，修复前返回 200，测试失败。  
+- GREEN：修复后执行 `pytest backend/tests/test_download_api.py backend/tests/test_pipeline_runner.py`，结果 `15 passed`。  
+- 回归：`pytest backend/tests`，结果 `27 passed`。
+
+### 预防措施（避免再次发生）
+- 所有基于持久化路径的下载接口统一执行“受信根目录 + resolve 校验”。  
+- 将“路径归属校验”纳入 API 安全回归清单，避免只验证业务状态码。  
+- 对 `artifact_paths` 视为不可信输入，禁止直接用于文件读取。
+
+### 相关链接
+- 设计文档：`docs/superpowers/specs/2026-04-30-ai-research-assistant-design.md`
+- 代码文件：`backend/app/api/jobs.py`、`backend/tests/test_download_api.py`
+- 代码/提交：本任务未执行 commit（按要求）

@@ -7,6 +7,7 @@ from app.models import JobError, JobStatus
 from app.pipeline.content_fetcher import fetch_and_clean
 from app.pipeline.field_extractor import normalize_item
 from app.pipeline.query_rewriter import rewrite_queries
+from app.report_builder import build_report_markdown, report_file_paths, save_report_files
 from app.pipeline.summarizer import summarize_texts
 from app.pipeline.web_search import search_web
 
@@ -63,6 +64,21 @@ def _persist_pipeline_artifacts(job_id: str, summary: str, extracted_items: list
         "summary_artifact_path": str(summary_file),
         "extracted_artifact_path": str(extracted_file),
     }
+
+
+def _mark_partial_export_failure(
+    job_id: str,
+    *,
+    message: str,
+    artifact_updates: dict[str, str],
+) -> None:
+    job = job_store.get_job(job_id)
+    job.status = JobStatus.PARTIAL_DONE
+    job.progress = 100
+    job.message = "Pipeline finished with export warnings"
+    job.error = JobError(code="EXPORT_FAILED", message=message)
+    job.artifact_paths.update(artifact_updates)
+    _save_job(job)
 
 
 def run_pipeline(job_id: str) -> None:
@@ -155,6 +171,44 @@ def run_pipeline(job_id: str) -> None:
             )
 
         persisted_artifacts = _persist_pipeline_artifacts(job_id, summary, extracted_items)
+        _update_job(
+            job_id,
+            status=JobStatus.EXPORTING,
+            progress=95,
+            message="Exporting report artifacts",
+            artifact_updates=_tracked_artifacts(job_id, "exporting"),
+        )
+        report_markdown = build_report_markdown(
+            job_id=job_id,
+            task=job.task,
+            language=job.language,
+            summary=summary,
+            extracted_items=extracted_items,
+        )
+        report_md_path, _ = report_file_paths(job_id)
+        try:
+            exported_artifacts = save_report_files(job_id, report_markdown)
+        except Exception as export_exc:
+            partial_artifacts = {
+                **persisted_artifacts,
+                **_tracked_artifacts(
+                    job_id,
+                    "partial_done",
+                    {
+                        "pipeline_note": "pipeline completed with export warnings",
+                        "extracted_item_count": str(len(extracted_items)),
+                    },
+                ),
+            }
+            if report_md_path.exists() and report_md_path.is_file():
+                partial_artifacts["report_md"] = str(report_md_path)
+
+            _mark_partial_export_failure(
+                job_id,
+                message=str(export_exc),
+                artifact_updates=partial_artifacts,
+            )
+            return
 
         _update_job(
             job_id,
@@ -168,6 +222,7 @@ def run_pipeline(job_id: str) -> None:
                     "pipeline_note": "pipeline completed",
                     "extracted_item_count": str(len(extracted_items)),
                     **persisted_artifacts,
+                    **exported_artifacts,
                 },
             ),
         )
